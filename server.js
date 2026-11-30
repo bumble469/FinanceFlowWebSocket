@@ -47,15 +47,16 @@ function isAuthorizedInternalRequest(request, secret) {
 export function createSocketService({
   allowedOrigins,
   internalSecret,
-  jwtSecret,
+  socketTokenSecret,
   logger = console,
 }) {
   if (!Array.isArray(allowedOrigins) || allowedOrigins.length === 0 || allowedOrigins.some((origin) => !origin)) {
     throw new Error("ALLOWED_ORIGINS must contain at least one browser origin.");
   }
-  if (typeof jwtSecret !== "string" || jwtSecret.length === 0) {
-    throw new Error("JWT_SECRET is required.");
+  if (typeof socketTokenSecret !== "string" || socketTokenSecret.length === 0) {
+    throw new Error("SOCKET_TOKEN_SECRET is required.");
   }
+  const jwtKey = new TextEncoder().encode(socketTokenSecret);
   if (typeof internalSecret !== "string" || internalSecret.length === 0) {
     throw new Error("SOCKET_INTERNAL_SECRET is required.");
   }
@@ -74,7 +75,6 @@ export function createSocketService({
     },
   });
   const editPresence = new Map();
-  const jwtKey = new TextEncoder().encode(jwtSecret);
 
   app.use(cors({
     origin(origin, callback) {
@@ -113,22 +113,19 @@ export function createSocketService({
 
   io.use(async (socket, next) => {
     try {
-      const token = parseCookie(socket.handshake.headers.cookie, "access_token");
-      if (!token) return next(new Error("Unauthorized"));
+      const token = socket.handshake.auth?.token;
+      if (typeof token !== "string" || !token) return next(new Error("Unauthorized"));
 
       const { payload } = await jwtVerify(token, jwtKey, { algorithms: ["HS256"] });
-      if (
-        typeof payload.sub !== "string" ||
-        typeof payload.email !== "string" ||
-        typeof payload.role !== "string"
-      ) {
+      if (payload.purpose !== "socket" || typeof payload.sub !== "string") {
         return next(new Error("Unauthorized"));
       }
 
       socket.data.userId = payload.sub;
+      socket.data.userName = typeof payload.name === "string" ? payload.name : "Someone";
       return next();
     } catch (error) {
-      logger.error("[socket auth] access token verification failed:", error.message);
+      logger.error("[socket auth] token verification failed:", error.message);
       return next(new Error("Unauthorized"));
     }
   });
@@ -194,7 +191,7 @@ export function createSocketService({
       if (!payload || typeof payload !== "object") {
         return callback({ granted: false, lockedByName: "another user" });
       }
-      const { planId, itemType, itemId, userName, allowMultipleEditing } = payload;
+      const { planId, itemType, itemId, allowMultipleEditing } = payload;
       if (![planId, itemType, itemId].every((value) => typeof value === "string" && value.length > 0)) {
         return callback({ granted: false, lockedByName: "another user" });
       }
@@ -213,7 +210,7 @@ export function createSocketService({
 
       presenceMap.set(socket.id, {
         userId: socket.data.userId,
-        userName,
+        userName: socket.data.userName,
         updatedAt: Date.now(),
       });
       socket.data.editingKeys ??= new Set();
@@ -279,7 +276,7 @@ export function startSocketService(env = process.env) {
   const service = createSocketService({
     allowedOrigins,
     internalSecret: env.SOCKET_INTERNAL_SECRET,
-    jwtSecret: env.JWT_SECRET,
+    socketTokenSecret: env.SOCKET_TOKEN_SECRET,
   });
 
   service.httpServer.listen(port, () => {
