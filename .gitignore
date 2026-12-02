@@ -1,5 +1,21 @@
 node_modules/
-.env
+dist/
+build/
+coverage/
+
+# logs
+logs/
+*.log
 npm-debug.log*
+
+# env
+.env
 .env.*
+
+# editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
 test/
